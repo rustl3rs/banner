@@ -14,6 +14,8 @@ description = "The Banner CLI. Used to ship pipelines to Banner servers and to r
 [dependencies]
 banner-engine = { path = "../banner-engine" }
 local-engine = { path = "../local-engine" }
+test-engine = { path = "../test-engine" }
+owo-colors = "4"
 
 tracing = {workspace = true}
 tokio = {workspace = true}
@@ -21,6 +23,7 @@ log = {workspace = true}
 futures-util = {workspace = true}
 
 clap = { version = "4", features = ["derive"] }
+env_logger = "0.11"
 ratatui = "0.24"
 crossterm = {version = "0.27", features = ["event-stream"]}
 tui-logger = {git = "https://github.com/gin66/tui-logger.git", features = ["crossterm", "tracing-support"]}

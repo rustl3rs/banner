@@ -31,7 +31,7 @@ pub fn parse_docker_uri(input: &str) -> Result<(), Box<dyn Error + Send + Sync>>
     Ok(())
 }
 
-fn span_into_str(span: Span) -> &str {
+fn span_into_str(span: Span<'_>) -> &str {
     span.as_str()
 }
 

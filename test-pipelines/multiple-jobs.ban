@@ -67,7 +67,7 @@ pipeline banner2 [
         job_success(banner2, pre-load),
         job_success(banner2, coverage),
         job_success(banner2, sonarqube),
-        job_success(banner2, another_job),
+        job_success(banner2, another-job),
         pipeline_success(banner2),
     ];
 #pragma end;

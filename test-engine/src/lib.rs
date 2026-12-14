@@ -1,13 +1,18 @@
 #![warn(clippy::pedantic)]
 
-mod ast;
+mod diagnostics;
 mod engine;
-mod grammar;
+mod lexer;
+mod parse;
+mod runner;
 
-extern crate pest;
-#[macro_use]
-extern crate pest_derive;
-extern crate from_pest;
-extern crate pest_ast;
-
-pub use engine::TestEngine;
+pub use diagnostics::{
+    colour_enabled, render_all, render_diagnostic, render_diagnostic_auto, PragmaDiagnostic,
+    PragmaParseFailure,
+};
+pub use engine::{
+    AssertionReport, AssertionResult, TestEngine, TestReport, TriggerReport, TriggerResult,
+};
+pub use lexer::{Lexer, Token, TokenKind};
+pub use parse::{parse, parse_pragmas, to_ast, Parse, PragmasAst, Statement, Trigger};
+pub use runner::run_tests;

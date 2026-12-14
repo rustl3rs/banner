@@ -481,7 +481,7 @@ pub struct IdentifierListItemIter<'a> {
 
 impl IdentifierListItem {
     #[must_use]
-    pub fn iter(&self) -> IdentifierListItemIter {
+    pub fn iter(&self) -> IdentifierListItemIter<'_> {
         IdentifierListItemIter { stack: vec![self] }
     }
 }

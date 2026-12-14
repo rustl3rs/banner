@@ -1,5 +1,6 @@
 #![warn(clippy::pedantic)]
 
+mod connect;
 mod tag_missing_error;
 
 use async_trait::async_trait;
@@ -21,7 +22,6 @@ use bollard::image::CreateImageOptions;
 use bollard::service::HostConfig;
 use bollard::service::Mount;
 use bollard::service::MountBindOptions;
-use bollard::Docker;
 use cap_tempfile::{ambient_authority, TempDir, TempFile};
 use futures_util::stream::TryStreamExt;
 use rand::distributions::{Alphanumeric, DistString};
@@ -172,7 +172,7 @@ impl Engine for LocalEngine {
         &self,
         task: &TaskDefinition,
     ) -> Result<ExecutionResult, Box<dyn Error + Send + Sync>> {
-        let docker = Docker::connect_with_local_defaults()?;
+        let docker = connect::connect_docker()?;
 
         // construct our container name
         let id = &self.id;
@@ -260,7 +260,7 @@ impl Engine for LocalEngine {
 
         // start the just created container retry if something happend.... just twice tho.
         // it's likely that the image isn't present, so just go grab it.
-        // let docker = Docker::connect_with_local_defaults()?;
+        // let docker = connect::connect_docker()?;
         let start = || async {
             docker
                 .start_container(&container_name, None::<StartContainerOptions<String>>)
@@ -370,7 +370,7 @@ async fn stream_logs_from_container_to_stdout(
     container_name: &str,
     task_name: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let docker = Docker::connect_with_local_defaults().unwrap();
+    let docker = connect::connect_docker().unwrap();
 
     let options = Some(LogsOptions::<String> {
         follow: true,
@@ -391,7 +391,7 @@ async fn stream_logs_from_container_to_stdout(
 }
 
 async fn remove_container(container_name: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let docker = Docker::connect_with_local_defaults().unwrap();
+    let docker = connect::connect_docker().unwrap();
     let options = Some(RemoveContainerOptions {
         force: true,
         ..Default::default()
@@ -402,7 +402,7 @@ async fn remove_container(container_name: &str) -> Result<(), Box<dyn Error + Se
 async fn check_availability_of_docker() -> Result<(), Box<dyn Error + Send + Sync>> {
     println!("Checking availability of docker...");
     // check for the existence of docker
-    let docker = Docker::connect_with_local_defaults()?;
+    let docker = connect::connect_docker()?;
     let result = docker
         .list_containers(Some(ListContainersOptions::<String> {
             all: true,

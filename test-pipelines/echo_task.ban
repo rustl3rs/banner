@@ -1,2 +1,10 @@
-// this task does the unit testing of the app
+// this task does cowsay stuff.
 task cowsay(image: kmcgivern/cowsay-alpine:latest, execute: r#""#) {r#""#}
+
+pipeline echo_pipeline [
+    build
+]
+
+job build [
+    cowsay,
+]
