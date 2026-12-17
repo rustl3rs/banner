@@ -24,4 +24,18 @@ pub use crate::pragma::*;
 pub use crate::select::*;
 pub use crate::tasks::*;
 pub use banner_parser::ast::{IdentifierListItem, JobSpecification, PipelineSpecification};
-pub use banner_parser::parser::parse_file;
+
+/// Parses a pipeline file's code, returning `Ok(())` when it is valid.
+///
+/// # Errors
+///
+/// Returns an error when the pipeline code cannot be parsed.
+pub fn parse_file(code: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let parsed = banner_parser::parser::parse(code);
+    if !parsed.is_ok() {
+        return Err(format!("{:#?}", parsed.errors()).into());
+    }
+    banner_parser::ast::Pipeline::from_syntax(parsed.syntax(), code)
+        .map(|_| ())
+        .map_err(|errors| format!("{errors:#?}").into())
+}

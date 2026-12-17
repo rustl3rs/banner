@@ -1,9 +1,13 @@
 (
     Pipeline {
-        name: "_",
+        name: "echo_pipeline",
         tasks: [
             TaskDefinition {
-                tags: [],
+                tags: [
+                    banner.dev/task: cowsay,
+                    banner.dev/job: build,
+                    banner.dev/pipeline: echo_pipeline,
+                ],
                 image: Image {
                     source: "kmcgivern/cowsay-alpine:latest",
                     credentials: None,
@@ -18,17 +22,81 @@
         event_handlers: [
             {
                 listen_for_events:
-                    ListenForEvent { type: System(Only(Trigger(Only(Task)))), metadata: [banner.dev/pipeline: _, banner.dev/job: _, banner.dev/task: _] },
+                    ListenForEvent { type: System(Only(Trigger(Only(Pipeline)))), metadata: [banner.dev/pipeline: echo_pipeline] },
                 tags:
-                    banner.dev/description: Execute the task: _,
+                    banner.dev/pipeline: echo_pipeline,
+                    banner.dev/description: Trigger the start of the pipeline: echo_pipeline/build,
                 script: ###"
                     pub async fn main (engine, event) {
-                        engine.execute_task_name_in_scope("", "_", "_", "_").await;
+                        engine.trigger_job("echo_pipeline", "build").await;
+                    }
+                "###
+            },
+            {
+                listen_for_events:
+                    ListenForEvent { type: System(Only(Done(Only(Job), Any))), metadata: [banner.dev/pipeline: echo_pipeline, banner.dev/job: build] },
+                tags:
+                    banner.dev/pipeline: echo_pipeline,
+                    banner.dev/description: Signal the completion of the pipeline: echo_pipeline; Last job was: build,
+                script: ###"
+                    pub async fn main (engine, event) {
+                        engine.pipeline_complete(event).await;
+                    }
+                "###
+            },
+            {
+                listen_for_events:
+                    ListenForEvent { type: System(Only(Done(Only(Task), Any))), metadata: [banner.dev/pipeline: echo_pipeline, banner.dev/job: build, banner.dev/task: cowsay] },
+                tags:
+                    banner.dev/pipeline: echo_pipeline,
+                    banner.dev/job: build,
+                    banner.dev/description: Signal the completion of the job: echo_pipeline/build; Last task was: cowsay,
+                script: ###"
+                    pub async fn main (engine, event) {
+                        engine.job_complete(event).await;
+                    }
+                "###
+            },
+            {
+                listen_for_events:
+                    ListenForEvent { type: System(Only(Trigger(Only(Job)))), metadata: [banner.dev/pipeline: echo_pipeline, banner.dev/job: build] },
+                tags:
+                    banner.dev/pipeline: echo_pipeline,
+                    banner.dev/job: build,
+                    banner.dev/job: cowsay,
+                    banner.dev/description: Trigger the start of the job: echo_pipeline/build/cowsay,
+                script: ###"
+                    pub async fn main (engine, event) {
+                        engine.trigger_task("echo_pipeline", "build", "cowsay").await;
+                    }
+                "###
+            },
+            {
+                listen_for_events:
+                    ListenForEvent { type: System(Only(Trigger(Only(Task)))), metadata: [banner.dev/pipeline: echo_pipeline, banner.dev/job: build, banner.dev/task: cowsay] },
+                tags:
+                    banner.dev/task: cowsay,
+                    banner.dev/job: build,
+                    banner.dev/pipeline: echo_pipeline,
+                    banner.dev/description: Execute the task: cowsay,
+                script: ###"
+                    pub async fn main (engine, event) {
+                        engine.execute_task_name_in_scope("", "echo_pipeline", "build", "cowsay").await;
                     }
                 "###
             },
         ],
         pragmas: [],
     },
-    [],
+    [
+        PipelineSpecification {
+            name: "echo_pipeline",
+            jobs: [
+                Identifier(
+                    "build",
+                    [],
+                ),
+            ],
+        },
+    ],
 )

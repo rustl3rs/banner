@@ -5,9 +5,7 @@ use banner_parser::{
         self, IdentifierListItem, IdentifierMarker, Import, JobSpecification,
         PipelineSpecification, TaskSpecification,
     },
-    grammar::{BannerParser, Rule},
-    image_ref::{self, ImageRefParser},
-    FromPest, Iri, Parser,
+    image_ref, Iri,
 };
 
 use hyper::client;
@@ -135,14 +133,13 @@ fn post_process(ast: &mut ast::Pipeline) -> Result<(), Box<dyn Error + Send + Sy
             continue;
         }
 
-        let mut tree = ImageRefParser::parse(image_ref::Rule::reference, &task.image)?;
-        let image_ref = match image_ref::ImageRef::from_pest(&mut tree) {
-            Ok(tree) => tree,
+        let image_ref = match image_ref::parse_docker_image_ref(&task.image) {
+            Ok(image_ref) => image_ref,
             Err(e) => {
-                trace!("ERROR = {:#?}", e);
+                trace!("ERROR = {e:#?}");
                 panic!(
-                    r#"Failed to parse image reference "{}", {:?}"#,
-                    task.image, e
+                    r#"Failed to parse image reference "{}", {e:?}"#,
+                    task.image
                 );
             }
         };
@@ -155,14 +152,13 @@ fn post_process(ast: &mut ast::Pipeline) -> Result<(), Box<dyn Error + Send + Sy
     // 2. validate the docker references in image definitions and add the `latest` tag to any image ref
     //    that doesn't have an explicit tag or digest
     for image_def in &mut ast.images {
-        let mut tree = ImageRefParser::parse(image_ref::Rule::reference, &image_def.image.name)?;
-        let image_ref = match image_ref::ImageRef::from_pest(&mut tree) {
-            Ok(tree) => tree,
+        let image_ref = match image_ref::parse_docker_image_ref(&image_def.image.name) {
+            Ok(image_ref) => image_ref,
             Err(e) => {
-                trace!("ERROR = {:#?}", e);
+                trace!("ERROR = {e:#?}");
                 panic!(
-                    r#"Failed to parse image reference "{:?}", {:?}"#,
-                    image_def.image, e
+                    r#"Failed to parse image reference "{:?}", {e:?}"#,
+                    image_def.image
                 );
             }
         };
@@ -444,26 +440,29 @@ fn load_file(uri: &Iri) -> Result<ast::Pipeline, Box<dyn Error + Send + Sync>> {
 // This should be infallible.
 // The pipelines that get passed in should already have undergone transformation and validation
 fn code_to_ast(code: &str) -> ast::Pipeline {
-    let parsed = BannerParser::parse(Rule::pipeline_definition, code);
-    tracing::trace!("Code tree: {:#?}", parsed);
-    match parsed {
-        Ok(mut parse_tree) => match ast::Pipeline::from_pest(&mut parse_tree) {
-            Ok(tree) => tree,
-            Err(e) => {
-                println!("{e:#?}");
-                panic!("Creating the AST failed");
-            }
-        },
+    let parsed = banner_parser::parser::parse(code);
+    tracing::trace!("Code tree: {:#?}", parsed.syntax());
+    if !parsed.is_ok() {
+        println!("{:#?}", parsed.errors());
+        panic!("Parsing of the pipeline failed");
+    }
+    match ast::Pipeline::from_syntax(parsed.syntax(), code) {
+        Ok(tree) => tree,
         Err(e) => {
             println!("{e:#?}");
-            panic!("Parsing of the pipeline failed");
+            panic!("Creating the AST failed");
         }
     }
 }
 
 fn try_code_to_ast(code: &str, uri: &Iri) -> Result<ast::Pipeline, Box<dyn Error + Sync + Send>> {
-    let mut parse_tree = BannerParser::parse(Rule::pipeline_definition, code).unwrap();
-    match ast::Pipeline::from_pest(&mut parse_tree) {
+    let parsed = banner_parser::parser::parse(code);
+    if !parsed.is_ok() {
+        trace!("ERROR parsing/ingesting URI: {uri}\n{:#?}", parsed.errors());
+        let error = CompositionError::new(uri);
+        return Err(Box::new(error));
+    }
+    match ast::Pipeline::from_syntax(parsed.syntax(), code) {
         Ok(tree) => Ok(tree),
         Err(e) => {
             trace!("ERROR parsing/ingesting URI: {uri}\n{:#?}", e);

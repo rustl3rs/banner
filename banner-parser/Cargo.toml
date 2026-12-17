@@ -13,11 +13,8 @@ description = "A parser for the Banner DSL."
 
 [dependencies]
 tracing = {workspace = true}
-pest = {workspace = true}
-pest_derive = {workspace = true}
-pest-ast = {workspace = true}
-from-pest = {workspace = true}
 log = {workspace = true}
+rowan = "0.16"
 
 iref = "2.2.3"
 
