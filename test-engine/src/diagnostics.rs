@@ -63,6 +63,64 @@ impl PragmaDiagnostic {
     }
 }
 
+/// A span-indexed diagnostic for any Banner source file (not just a test
+/// pragma), used by tooling such as `banner validate-pipeline`. The caller
+/// supplies the message, an optional help note and an optional did-you-mean
+/// suggestion, so the same renderer serves the parser's errors and the
+/// pragma diagnostics alike.
+#[derive(Debug, Clone, Error, Diagnostic)]
+#[error("{message}")]
+pub struct SourceDiagnostic {
+    pub message: String,
+    #[source_code]
+    pub src: NamedSource<String>,
+    #[label("{message}")]
+    pub span: SourceSpan,
+    /// The rendered help note: the error's help text followed by any
+    /// did-you-mean suggestion (miette renders a single `#[help]`).
+    #[help]
+    pub help: Option<String>,
+}
+
+impl SourceDiagnostic {
+    /// Build a diagnostic for a single error in `src`.
+    ///
+    /// * `name` - the source label shown in the location line (e.g. the file name).
+    /// * `message` - the primary error message.
+    /// * `range` - the byte range the error points at.
+    /// * `help` - optional longer explanation / recovery note.
+    /// * `suggestion` - optional "did you mean `X`?" candidate.
+    #[must_use]
+    pub fn new(
+        name: &str,
+        src: &str,
+        message: impl Into<String>,
+        range: std::ops::Range<usize>,
+        help: Option<String>,
+        suggestion: Option<String>,
+    ) -> Self {
+        // miette renders a single `#[help]`, so fold the did-you-mean
+        // suggestion into the help text.
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(h) = help.filter(|h| !h.is_empty()) {
+            parts.push(h);
+        }
+        if let Some(s) = suggestion.filter(|s| !s.is_empty()) {
+            parts.push(s);
+        }
+        let help = (!parts.is_empty()).then(|| parts.join(" "));
+        Self {
+            message: message.into(),
+            src: NamedSource::new(name, src.to_string()),
+            span: SourceSpan::new(
+                SourceOffset::from(range.start),
+                range.end.saturating_sub(range.start).max(1),
+            ),
+            help,
+        }
+    }
+}
+
 /// A "did you mean `X`?" suggestion for the offending word at `error.range`,
 /// if one is close enough.
 fn suggest_for(src: &str, error: &ParseError) -> String {

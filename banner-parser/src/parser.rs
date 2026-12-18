@@ -194,15 +194,129 @@ fn from_token_kind(kind: TokenKind) -> SyntaxKind {
 }
 
 /// A span-indexed parse error, ready for diagnostic rendering.
+///
+/// Mirrors the shape of a `rustc` diagnostic: a primary `message` at a byte
+/// range, an optional longer `help` note, and an optional did-you-mean
+/// `suggestion` for near-miss words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub message: String,
     pub range: TextRange,
+    /// Optional longer explanation / recovery note.
+    pub help: Option<String>,
+    /// Optional "did you mean `X`?" candidate.
+    pub suggestion: Option<String>,
+}
+
+impl ParseError {
+    /// A plain error with no help or suggestion.
+    #[must_use]
+    pub fn new(message: impl Into<String>, range: TextRange) -> Self {
+        Self {
+            message: message.into(),
+            range,
+            help: None,
+            suggestion: None,
+        }
+    }
+
+    /// Attach a help note.
+    #[must_use]
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    /// Attach a did-you-mean suggestion.
+    #[must_use]
+    pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
+        self.suggestion = Some(suggestion.into());
+        self
+    }
 }
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
+    }
+}
+
+/// The top-level keywords that can start a definition in a Banner file.
+const TOP_LEVEL_DEFINITIONS: &[&str] = &[
+    "import",
+    "let",
+    "task",
+    "job",
+    "pipeline",
+    "#pragma",
+];
+
+/// Classic Levenshtein distance over `char`s.
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+/// If `word` is a near-miss of a top-level definition keyword, return the
+/// closest one ("did you mean `task`?").
+fn suggest_definition(word: &str) -> Option<String> {
+    // Only suggest for word-like tokens.
+    if word.is_empty() || !word.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let mut best: Option<(&str, usize)> = None;
+    for candidate in TOP_LEVEL_DEFINITIONS {
+        let d = levenshtein(word, candidate);
+        if d <= 3 && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((candidate, d));
+        }
+    }
+    best.map(|(candidate, _)| format!("did you mean `{candidate}`?"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggests_task_for_tesk() {
+        assert_eq!(suggest_definition("tesk"), Some("did you mean `task`?".to_string()));
+    }
+
+    #[test]
+    fn parse_error_carries_suggestion() {
+        // `tesk` at top level should produce a did-you-mean for `task`.
+        let parsed = parse("tesk\n");
+        let err = parsed.errors().first().expect("expected an error");
+        assert_eq!(err.suggestion.as_deref(), Some("did you mean `task`?"));
+        assert!(err.help.is_some());
+    }
+
+    #[test]
+    fn no_suggestion_for_far_words() {
+        // "There" is far from every keyword.
+        assert_eq!(suggest_definition("There"), None);
+        // Non-word-like tokens get no suggestion.
+        assert_eq!(suggest_definition("42!"), None);
+    }
+
+    #[test]
+    fn levenshtein_basics() {
+        assert_eq!(levenshtein("task", "tesk"), 1);
+        assert_eq!(levenshtein("job", "jbp"), 2);
+        assert_eq!(levenshtein("pipeline", "pipelin"), 1);
+        assert_eq!(levenshtein("task", "task"), 0);
     }
 }
 
@@ -273,10 +387,7 @@ impl Parser<'_> {
     }
 
     fn error_at(&mut self, range: TextRange, message: impl Into<String>) {
-        self.errors.push(ParseError {
-            message: message.into(),
-            range,
-        });
+        self.errors.push(ParseError::new(message, range));
     }
 
     fn error_here(&mut self, message: impl Into<String>) {
@@ -381,8 +492,7 @@ impl Parser<'_> {
                         self.parse_pragma(&mut builder);
                     }
                     _ => {
-                        self.error_here("expected a definition (`task`, `job`, `pipeline`, `let`, `import` or `#pragma`)");
-                        self.emit_token(&mut builder);
+                        self.recover_unknown_definition(&mut builder);
                     }
                 },
             }
@@ -825,6 +935,62 @@ impl Parser<'_> {
         }
 
         builder.finish_node();
+    }
+
+    /// Error recovery for a token that cannot start a top-level definition:
+    /// consume the run of unexpected tokens (up to the next newline or a
+    /// known definition keyword) as a single error, so a malformed file
+    /// produces one diagnostic per stray region rather than one per token.
+    /// Near-miss words get a did-you-mean suggestion.
+    fn recover_unknown_definition(&mut self, builder: &mut GreenNodeBuilder) {
+        // Did-you-mean for a near-miss keyword (e.g. `tesk` -> `task`).
+        let suggestion = match self.peek_significant() {
+            Some(t) if t.kind == TokenKind::Word => suggest_definition(t.text(self.src)),
+            _ => None,
+        };
+
+        // Span the contiguous run of unexpected significant tokens.
+        let start = self
+            .peek_significant()
+            .map_or(TextSize::from(0), |t| t.range.start());
+        let mut end = start;
+        loop {
+            match self.peek_significant() {
+                // Stop before a newline (statements are line-oriented here)
+                // or a token that could start a definition.
+                Some(t)
+                    if t.text(self.src).contains('\n')
+                        || matches!(
+                            t.text(self.src),
+                            "import" | "let" | "task" | "job" | "pipeline" | "#pragma"
+                        ) =>
+                {
+                    break;
+                }
+                Some(t) => {
+                    end = t.range.end();
+                    self.emit_token(builder);
+                    self.emit_trivia(builder);
+                }
+                None => break,
+            }
+        }
+        if end <= start {
+            end = start + TextSize::from(1);
+        }
+
+        let mut error = ParseError::new(
+            "expected a definition (`task`, `job`, `pipeline`, `let`, `import` or `#pragma`)",
+            TextRange::new(start, end),
+        );
+        if let Some(suggestion) = suggestion {
+            error = error.with_suggestion(suggestion);
+        }
+        error = error.with_help(
+            "Banner files start every region with `import`, `let`, `task`, `job`, `pipeline` or `#pragma`; \
+             free-standing text is not valid. Wrap executable logic in a `task` with a `{ r#\"...\"# }` block.",
+        );
+        self.errors.push(error);
     }
 
     /// The trivia tokens between `from` (inclusive) and the next significant

@@ -1,6 +1,6 @@
 #![warn(clippy::pedantic)]
 
-mod diagnostics;
+pub mod diagnostics;
 mod engine;
 mod lexer;
 mod parse;
@@ -8,7 +8,7 @@ mod runner;
 
 pub use diagnostics::{
     colour_enabled, render_all, render_diagnostic, render_diagnostic_auto, PragmaDiagnostic,
-    PragmaParseFailure,
+    PragmaParseFailure, SourceDiagnostic,
 };
 pub use engine::{
     AssertionReport, AssertionResult, TestEngine, TestReport, TriggerReport, TriggerResult,

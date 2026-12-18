@@ -2,11 +2,12 @@
 
 use std::{error::Error, fs, path::PathBuf, process, sync::Arc};
 
-use banner_engine::{parse_file, start, Engine, PragmasBuilder};
+use banner_engine::{parse_pipeline, start, Engine, PragmasBuilder};
 use clap::{Parser, Subcommand};
 use local_engine::LocalEngine;
 use log::{self, LevelFilter};
 use std::process::ExitCode;
+use test_engine::diagnostics::{render_diagnostic_auto, SourceDiagnostic};
 use tokio::sync::broadcast;
 use tui_logger::{self, init_logger, set_default_level, set_level_for_target, set_log_file};
 use ui::terminal::create_terminal_ui;
@@ -133,18 +134,35 @@ async fn execute_command(command: Commands) -> Result<Option<LocalEngine>, Box<d
             Ok(None)
         }
         Commands::ValidatePipeline { file } => {
-            let pipeline =
-                fs::read_to_string(file).expect("Should have been able to read the file");
-            match parse_file(&pipeline) {
-                Ok(()) => {
-                    println!("Pipeline validated successfully! 👍🏽 🎉 ✅");
-                    Ok(None)
-                }
-                Err(e) => {
-                    eprintln!("Error occurred validating pipeline: 😞\n{e}");
-                    Err(e)
-                }
+            let name = file.display().to_string();
+            let code = fs::read_to_string(&file)
+                .map_err(|e| format!("Could not read `{name}`: {e}"))?;
+            let parsed = parse_pipeline(&code);
+            if parsed.is_ok() {
+                println!("Pipeline validated successfully! 👍🏽 🎉 ✅");
+                return Ok(None);
             }
+
+            // Render one rustc-style diagnostic per parse error, pointing at
+            // the offending token in the original source.
+            let mut out = String::new();
+            for error in parsed.errors() {
+                let diag = SourceDiagnostic::new(
+                    &name,
+                    &code,
+                    &error.message,
+                    usize::from(error.range.start())..usize::from(error.range.end()),
+                    error.help.clone(),
+                    error.suggestion.clone(),
+                );
+                out.push_str(&render_diagnostic_auto(&diag));
+                out.push('\n');
+            }
+            let count = parsed.errors().len();
+            let plural = if count == 1 { "" } else { "s" };
+            eprint!("{out}error: could not validate `{name}`: {count} problem{plural} found\n");
+            // Signal failure without re-printing via the Box<dyn Error> path.
+            process::exit(1);
         }
         Commands::PipelineRepresentation { file } => {
             let mut engine = LocalEngine::new();
