@@ -2,10 +2,12 @@
 
 use std::{error::Error, fs, path::PathBuf, process, sync::Arc};
 
-use banner_engine::{parse_file, start, Engine, PragmasBuilder};
+use banner_engine::{parse_pipeline, start, Engine, PragmasBuilder};
 use clap::{Parser, Subcommand};
 use local_engine::LocalEngine;
 use log::{self, LevelFilter};
+use std::process::ExitCode;
+use test_engine::diagnostics::{render_diagnostic_auto, SourceDiagnostic};
 use tokio::sync::broadcast;
 use tui_logger::{self, init_logger, set_default_level, set_level_for_target, set_log_file};
 use ui::terminal::create_terminal_ui;
@@ -37,10 +39,40 @@ enum Commands {
     ///  * EventHandlers; identifying the events they listen for.
     #[command(verbatim_doc_comment, visible_aliases = ["pp", "print-pipeline"])]
     PipelineRepresentation { file: PathBuf },
+    /// Runs the `#pragma test` blocks of the given pipeline files (or every
+    /// `.ban` file in the given directories) and reports the results.
+    #[command(verbatim_doc_comment, visible_alias = "t")]
+    Test {
+        /// Pipeline files or directories to test. Defaults to ./test-pipelines
+        /// when omitted.
+        #[arg(default_value = "./test-pipelines")]
+        paths: Vec<PathBuf>,
+        /// Only print reports for failing pipelines.
+        #[arg(short, long)]
+        quiet: bool,
+    },
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // The `test` subcommand is a batch runner: it does not enter the
+    // interactive orchestrator, so handle it up front and exit with its own
+    // status code.
+    let args = Args::parse();
+    if let Commands::Test { paths, quiet } = args.command {
+        init_logging();
+        let code = test_engine::run_tests(&paths, quiet).await;
+        // ExitCode is a NewType over the raw status; map it to an i32.
+        let status: i32 = if code == ExitCode::SUCCESS {
+            0
+        } else if code == ExitCode::FAILURE {
+            1
+        } else {
+            2
+        };
+        process::exit(status);
+    }
+
     println!("Starting Banner CLI...");
 
     // install global collector configured based on RUST_LOG env var.
@@ -56,7 +88,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     set_level_for_target("task_log", log_level);
     set_level_for_target("event_log", log_level);
 
-    match execute_command().await {
+    match execute_command(args.command).await {
         Ok(result) => match result {
             Some(engine) => {
                 log::info!(target: "task_log", "Starting orchestrator");
@@ -88,9 +120,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-async fn execute_command() -> Result<Option<LocalEngine>, Box<dyn Error + Send + Sync>> {
-    let args = Args::parse();
-    match args.command {
+async fn execute_command(command: Commands) -> Result<Option<LocalEngine>, Box<dyn Error + Send + Sync>> {
+    match command {
         Commands::Local { file } => match execute_pipeline(file).await {
             Ok(engine) => Ok(engine),
             Err(e) => {
@@ -103,18 +134,35 @@ async fn execute_command() -> Result<Option<LocalEngine>, Box<dyn Error + Send +
             Ok(None)
         }
         Commands::ValidatePipeline { file } => {
-            let pipeline =
-                fs::read_to_string(file).expect("Should have been able to read the file");
-            match parse_file(&pipeline) {
-                Ok(()) => {
-                    println!("Pipeline validated successfully! 👍🏽 🎉 ✅");
-                    Ok(None)
-                }
-                Err(e) => {
-                    eprintln!("Error occurred validating pipeline: 😞\n{e}");
-                    Err(e)
-                }
+            let name = file.display().to_string();
+            let code = fs::read_to_string(&file)
+                .map_err(|e| format!("Could not read `{name}`: {e}"))?;
+            let parsed = parse_pipeline(&code);
+            if parsed.is_ok() {
+                println!("Pipeline validated successfully! 👍🏽 🎉 ✅");
+                return Ok(None);
             }
+
+            // Render one rustc-style diagnostic per parse error, pointing at
+            // the offending token in the original source.
+            let mut out = String::new();
+            for error in parsed.errors() {
+                let diag = SourceDiagnostic::new(
+                    &name,
+                    &code,
+                    &error.message,
+                    usize::from(error.range.start())..usize::from(error.range.end()),
+                    error.help.clone(),
+                    error.suggestion.clone(),
+                );
+                out.push_str(&render_diagnostic_auto(&diag));
+                out.push('\n');
+            }
+            let count = parsed.errors().len();
+            let plural = if count == 1 { "" } else { "s" };
+            eprint!("{out}error: could not validate `{name}`: {count} problem{plural} found\n");
+            // Signal failure without re-printing via the Box<dyn Error> path.
+            process::exit(1);
         }
         Commands::PipelineRepresentation { file } => {
             let mut engine = LocalEngine::new();
@@ -125,7 +173,21 @@ async fn execute_command() -> Result<Option<LocalEngine>, Box<dyn Error + Send +
             println!("{pipeline:#?}");
             Ok(None)
         }
+        Commands::Test { .. } => {
+            // handled in main before the orchestrator starts
+            Ok(None)
+        }
     }
+}
+
+/// Install a stderr logger driven by `RUST_LOG` (default `warn`) so engine
+/// and task logs can be inspected when debugging. Used by the batch `test`
+/// subcommand, which does not start the interactive TUI logger.
+fn init_logging() {
+    env_logger::Builder::new()
+        .parse_env(env_logger::Env::default().default_filter_or("warn"))
+        .format_timestamp_millis()
+        .init();
 }
 
 async fn execute_pipeline(

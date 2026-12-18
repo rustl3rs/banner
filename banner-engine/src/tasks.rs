@@ -55,7 +55,7 @@ impl TaskDefinition {
     }
 
     #[must_use]
-    pub fn env_vars(&self) -> Vec<EnvironmentVariable> {
+    pub fn env_vars(&self) -> Vec<EnvironmentVariable<'_>> {
         self.inputs
             .iter()
             .filter_map(|r| match r {
