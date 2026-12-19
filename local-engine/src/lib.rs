@@ -418,7 +418,10 @@ async fn stream_logs_from_container_to_stdout(
     let mut logs = docker.logs(container_name, options);
     loop {
         if let Some(log) = logs.try_next().await? {
-            log::info!(target: "task_log", "{task_name}: {log}");
+            // Container output gets its own log target so consumers (e.g.
+            // `banner local`) can route task output separately from engine
+            // logs.
+            log::info!(target: "task_output", "{task_name}: {log}");
             continue;
         }
         return Ok(());

@@ -243,6 +243,7 @@ fn full_screen_events(f: &mut Frame) {
 fn full_screen_logs(f: &mut Frame) {
     let lws = TuiWidgetState::new()
         .set_level_for_target("task_log", log::LevelFilter::Debug)
+        .set_level_for_target("task_output", log::LevelFilter::Debug)
         .set_default_display_level(log::LevelFilter::Off);
     let lwidget = TuiLoggerWidget::default()
         .block(
@@ -299,6 +300,7 @@ async fn multi_panel_layout(
     {
         let lws = TuiWidgetState::new()
             .set_level_for_target("task_log", log::LevelFilter::Debug)
+            .set_level_for_target("task_output", log::LevelFilter::Debug)
             .set_default_display_level(log::LevelFilter::Off);
         let lwidget = TuiLoggerWidget::default()
             .block(
